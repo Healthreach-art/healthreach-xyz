@@ -7,3 +7,17 @@ let r=await addressGeocoding(request(null,false),env,dependencies);ok(r.status==
 r=await addressGeocoding(request({mode:'reverse',latitude:-33.9,longitude:18.4,consent:true}),env,dependencies);ok(r.status===200);const data=await r.json();ok(data.results[0].street==='12 Fictional Street');ok(data.results[0].postalCode==='0000');ok(!JSON.stringify(data).includes(env.GEOAPIFY_API_KEY));ok(calls[0].startsWith('https://api.geoapify.com/v1/geocode/reverse?'));ok(r.headers.get('cache-control')==='no-store');r=await addressGeocoding(request({mode:'search',address:'Fictional Street',consent:true}),env,dependencies);ok(r.status===429);ok(calls.length===1);
 for(const row of rows.values())row.time=0;r=await addressGeocoding(request({mode:'search',address:'Fictional Street, Fictional City',consent:true}),env,dependencies);ok(r.status===200);ok(new URL(calls.at(-1)).searchParams.get('filter')==='countrycode:za');ok(geocodedAddress({lat:1,lon:2,country_code:'xx'})===null);ok(geocodedAddress({lat:NaN,lon:2,country_code:'za'})===null);
 for(const row of rows.values()){row.time=0;row.count=1000;}r=await addressGeocoding(request({mode:'search',address:'Fictional Street',consent:true}),env,dependencies);ok(r.status===429);ok(calls.length===2);r=await addressGeocoding(request({mode:'search',address:'Fictional Street',consent:true}),{...env,GEOAPIFY_API_KEY:undefined},dependencies);ok(r.status===503);console.log(checks+' address lookup authorization, mapping, consent, country, quota and secret-isolation checks passed with mocked provider responses');
+
+const {captureDeviceLocation,locationDistanceMetres,locationAccuracyMessage,mapEmbed}=await import('../lib/map-location.mjs');
+let sample,cleared=0,expire;
+const geo={getCurrentPosition(){throw Error('Use watch');},watchPosition(fn,err,options){sample=fn;assert.equal(options.enableHighAccuracy,true);assert.equal(options.maximumAge,0);return 12;},clearWatch(id){assert.equal(id,12);cleared++;}};
+const capture=captureDeviceLocation(geo,{setTimer:fn=>{expire=fn;return 1;},clearTimer:()=>{}});
+sample({coords:{latitude:-33.91,longitude:18.41,accuracy:400}});
+sample({coords:{latitude:-33.90,longitude:18.40,accuracy:18}});
+const precise=await capture;assert.equal(precise.latitude,-33.9);assert.equal(precise.longitude,18.4);assert.equal(precise.accuracy,18);assert.equal(cleared,1);
+const fallback=captureDeviceLocation(geo,{setTimer:fn=>{expire=fn;return 1;},clearTimer:()=>{}});
+sample({coords:{latitude:-33.92,longitude:18.42,accuracy:180}});sample({coords:{latitude:-33.91,longitude:18.41,accuracy:70}});sample({coords:{latitude:-33.89,longitude:18.39,accuracy:150}});expire();assert.equal((await fallback).accuracy,70);
+assert(locationDistanceMetres(precise,{latitude:-33.902,longitude:18.402})>200);
+assert.match(locationAccuracyMessage(precise,{latitude:-33.902,longitude:18.402}),/not close/);
+const map=new URL(mapEmbed(precise));assert.equal(map.searchParams.get('marker'),'-33.9,18.4');const bbox=map.searchParams.get('bbox').split(',').map(Number);assert(bbox[2]-bbox[0]<.01);
+console.log('High-accuracy GPS sampling, fallback best fix, street mismatch and close map zoom checks passed.');
