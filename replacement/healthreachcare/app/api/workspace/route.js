@@ -160,7 +160,9 @@ function canAccess(r, session, s) { if(canAccessCompanyCare(s,session,r))return 
 async function sessionFor(req, s) { const token = req.headers.get('x-demo-session'); if (!token)
     return null; const hash = await tokenHash(token); return s.sessions.find((x) => x.hash === hash && x.expires > Date.now()) || null; }
 export function publicState(s, session) {
-    const out = structuredClone(s);
+    // Filter inaccessible high-volume collections before copying. Preserve the
+    // existing role predicates and deep isolation for the projected response.
+    let out = {...s};
     out.serverTime=Date.now();
     delete out.sessions;
     delete out.legacyAudit;
@@ -176,6 +178,7 @@ export function publicState(s, session) {
     out.tickets = out.tickets.filter((t) => session.role === 'Admin' || ['Patient', 'Driver'].includes(session.role) && t.patientId === session.accountId || session.role === 'Pharmacy' && ids.has(t.recordId) && (!t.team || t.team === 'Pharmacy'));
     out.audit = session.role === 'Admin' ? out.audit : [];
     out.products = out.products.filter((p) => session.role==='Admin'||session.role==='Pharmacy'&&p.ownerId===session.pharmacyId||session.role!=='Pharmacy'&&p.active&&!p.removed);
+    out = structuredClone(out);
     out.profile = session.role === 'Patient' ? (s.profiles?.[session.accountId]||{name:session.name||'',address:'',email:'',addresses:[],selectedAddressId:null,preferences:false}) : { name: session.name, address: 'Fictional provider workspace', email: session.accountId + '@example.test', preferences: false };
     out.drivers = Object.values(s.drivers).filter((d) => ['Admin', 'Pharmacy'].includes(session.role) || d.id === session.accountId);
     if (session.role === 'Driver') {

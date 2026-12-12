@@ -48,6 +48,7 @@ import { ProviderProfile, ProviderReview, SupportPanel, PrescriptionPanel, Docto
 import { DashboardBottomNav } from '../components/dashboard-bottom-nav';
 import {accountPages, dashboardPath, resolveDashboardRoute, homePage, unreadMessages, showDesktopRoleNavigation } from '../lib/dashboard-navigation';
 import {patientGreetingName} from '../lib/patient-greeting.mjs';
+import {workspacePollInterval,createWorkspacePoller} from '../lib/workspace-polling.mjs';
 import {postApprovalSetupRequired} from '../lib/partner-approval.mjs';
 const money = (n) => n===null?'Price pending':'R' + Number(n).toFixed(2);
 const icons = { Order: Pill, Prescription: FileUp, Doctor: Stethoscope, Homecare: House };
@@ -76,13 +77,15 @@ export default function App({initialEntry='',initialReturnTo='',initialPartner=f
     const [s, setS] = useState(null), [role, setRole] = useState('Patient'), [page, setPage] = useState('Home'), [landing, setLanding] = useState(!initialDashboard), [partnerHub,setPartnerHub]=useState(initialPartnerHub), [busy, setBusy] = useState(false), [error, setError] = useState(''), [toast, setToast] = useState(''), [search, setSearch] = useState(''), [category, setCategory] = useState('All'), [cart, setCart] = useState({}), [modal, setModal] = useState(null), [filter, setFilter] = useState('All'), [notif, setNotif] = useState('All'), [deliveryMode, setDeliveryMode] = useState('Delivery'), [sort, setSort] = useState('Newest'), [routeReady, setRouteReady] = useState(false), [adminReauthOpen,setAdminReauthOpen]=useState(false), [adminReauthPassword,setAdminReauthPassword]=useState('');
     const routedModal = useRef(false);
     const stateRef = useRef(s);
+    const loadInFlight=useRef(null);
     const pendingAdminAction=useRef(null);
     useEffect(() => { stateRef.current = s; }, [s]);
     async function startSession(accountId) { const r = await fetch('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json','x-demo-session':sessionStorage.getItem('hrc-demo-session')||'' }, body: JSON.stringify({ action: 'startSession', payload: { accountId } }) }); const d = await readResponseJson(r); if (!r.ok)
         throw Error(d.error); sessionStorage.setItem('hrc-demo-session', d.sessionToken); sessionStorage.setItem('hrc-demo-account', accountId); stateRef.current=d;setS(d);setCart(d.session.role==='Patient'?(d.medicationBasket||{}):{});cartAccount.current=d.session.role==='Patient'?d.session.accountId:''; setRole(d.session.role);setIdentityAuthenticated(true);setAuthScreen('');return d; }
     function showPublic(){authGeneration.current++;setLanding(true);setPartnerHub(false);setAuthScreen('');setModal(null);setError('');window.history.replaceState({},'',s?'/welcome':'/');}
     function showEntry(path=window.location.pathname+window.location.search){const mode=window.location.pathname==='/signup'?'signup':'login';const target=entryPath(mode,path.startsWith('/dashboard/')?path:new URLSearchParams(window.location.search).get('returnTo')||'');setEntryReturnTo(safeReturnTo(path.startsWith('/dashboard/')?path:new URLSearchParams(window.location.search).get('returnTo')||''));setLanding(true);setAuthScreen(mode);setModal(null);window.history.replaceState({},'',target);}
-    async function load(){if(isAuthEntry(window.location.pathname))return true;const generation=authGeneration.current;try{const firebaseHeaders=await firebaseWorkspaceHeaders().catch(()=>({}));if(firebaseHeaders.Authorization){sessionStorage.removeItem('hrc-demo-session');sessionStorage.removeItem('hrc-demo-account');}const token=sessionStorage.getItem('hrc-demo-session')||'';const response=await fetch('/api/workspace',{cache:'no-store',headers:{'x-demo-session':token,...firebaseHeaders}});const d=await readResponseJson(response);if(generation!==authGeneration.current||token!==(sessionStorage.getItem('hrc-demo-session')||''))return;if(!response.ok){if(d.accountSetupRequired){window.location.replace('/account');return;}if(response.status===401||response.status===403){stateRef.current=null;setS(null);cartAccount.current='';setCart({});setIdentityAuthenticated(response.status!==401);if(response.status===403)setError(d.error);sessionStorage.removeItem('hrc-demo-session');if(window.location.pathname.startsWith('/dashboard/'))window.location.replace(dashboardLoginPath(window.location.pathname+window.location.search));else{setLanding(true);setPartnerHub(window.location.pathname==='/partners');setAuthScreen(authEntryMode(window.location.pathname));}return;}throw Error(d.error);}setIdentityAuthenticated(true);if(d.requiresDemoSession){stateRef.current=null;setS(null);cartAccount.current='';setCart({});setDemoEntries(d.demoEntries);if(token)sessionStorage.removeItem('hrc-demo-session');if(window.location.pathname.startsWith('/dashboard/'))window.location.replace(dashboardLoginPath(window.location.pathname+window.location.search));else{setLanding(true);setPartnerHub(window.location.pathname==='/partners');setAuthScreen(authEntryMode(window.location.pathname));}}else{if(d.session?.role==='Patient'&&cartAccount.current!==d.session.accountId){setCart(d.medicationBasket||{});cartAccount.current=d.session.accountId;}else if(d.session?.role!=='Patient'){setCart({});cartAccount.current='';}if(!stateRef.current||d.version>=stateRef.current.version)stateRef.current=d;setS(current=>!current||d.version>=current.version?d:current);setRole(d.session.role);setAuthScreen('');}return true;}catch(e){setError(e.message);return false;}}
+    function load(force=false){const generation=authGeneration.current;const pending=loadInFlight.current;if(!force&&pending?.generation===generation)return pending.promise;const promise=loadWorkspace().finally(()=>{if(loadInFlight.current?.promise===promise)loadInFlight.current=null;});loadInFlight.current={generation,promise};return promise;}
+    async function loadWorkspace(){if(isAuthEntry(window.location.pathname))return true;const generation=authGeneration.current;try{const firebaseHeaders=await firebaseWorkspaceHeaders().catch(()=>({}));if(firebaseHeaders.Authorization){sessionStorage.removeItem('hrc-demo-session');sessionStorage.removeItem('hrc-demo-account');}const token=sessionStorage.getItem('hrc-demo-session')||'';const response=await fetch('/api/workspace',{cache:'no-store',headers:{'x-demo-session':token,...firebaseHeaders}});const d=await readResponseJson(response);if(generation!==authGeneration.current||token!==(sessionStorage.getItem('hrc-demo-session')||''))return;if(!response.ok){if(d.accountSetupRequired){window.location.replace('/account');return;}if(response.status===401||response.status===403){stateRef.current=null;setS(null);cartAccount.current='';setCart({});setIdentityAuthenticated(response.status!==401);if(response.status===403)setError(d.error);sessionStorage.removeItem('hrc-demo-session');if(window.location.pathname.startsWith('/dashboard/'))window.location.replace(dashboardLoginPath(window.location.pathname+window.location.search));else{setLanding(true);setPartnerHub(window.location.pathname==='/partners');setAuthScreen(authEntryMode(window.location.pathname));}return;}throw Error(d.error);}setIdentityAuthenticated(true);if(d.requiresDemoSession){stateRef.current=null;setS(null);cartAccount.current='';setCart({});setDemoEntries(d.demoEntries);if(token)sessionStorage.removeItem('hrc-demo-session');if(window.location.pathname.startsWith('/dashboard/'))window.location.replace(dashboardLoginPath(window.location.pathname+window.location.search));else{setLanding(true);setPartnerHub(window.location.pathname==='/partners');setAuthScreen(authEntryMode(window.location.pathname));}}else{if(d.session?.role==='Patient'&&cartAccount.current!==d.session.accountId){setCart(d.medicationBasket||{});cartAccount.current=d.session.accountId;}else if(d.session?.role!=='Patient'){setCart({});cartAccount.current='';}if(!stateRef.current||d.version>=stateRef.current.version)stateRef.current=d;setS(current=>!current||d.version>=current.version?d:current);setRole(d.session.role);setAuthScreen('');}return true;}catch(e){setError(e.message);return false;}}
     async function logout(){if(busy)return;setBusy(true);setError('');authGeneration.current++;try{if(stateRef.current?.realAccount)await endFirebaseSession();await logoutApplication({storage:sessionStorage,request:fetch,navigate:path=>window.location.replace(path),onCleared:()=>{flushSync(()=>{conversationDrafts.current.clear();stateRef.current=null;setS(null);setModal(null);setCart({});cartAccount.current='';setLanding(true);setAuthScreen('');setDemoEntries(null);setEntryReturnTo('');autoEntry.current='';});}});}catch(e){setError(e.message);}finally{setBusy(false);}}
 
     async function enterDemo(accountId) { setBusy(true); try {
@@ -102,8 +105,15 @@ export default function App({initialEntry='',initialReturnTo='',initialPartner=f
         setBusy(false);
     } }
     useEffect(()=>{const update=event=>{const version=event.detail,current=stateRef.current;if(current&&Number.isSafeInteger(version)&&version>current.version){const latest={...current,version};stateRef.current=latest;setS(latest);}};window.addEventListener('healthreach:workspace-version',update);return()=>window.removeEventListener('healthreach:workspace-version',update);},[]);
-    const refreshWorkspace=useEffectEvent(()=>{if(modal?.kind!=='conversation'&&!document.hidden)void load();});
-    useEffect(() => { queueMicrotask(refreshWorkspace); const id = setInterval(refreshWorkspace, role==='Driver'?4000:role==='Patient'?8000:15000); return () => clearInterval(id); }, [role]);
+    const refreshWorkspace=useEffectEvent(async()=>{if(busy||modal?.kind==='conversation'||document.hidden)return true;return await load();});
+    const pollingInterval=workspacePollInterval(role,{driverOnline:s?.driver?.online===true,patientTracking:page==='Activities'||modal?.kind==='record'});
+    useEffect(()=>{
+        const poller=createWorkspacePoller({refresh:refreshWorkspace,interval:pollingInterval,isVisible:()=>!document.hidden});
+        const resume=()=>{if(!document.hidden)poller.resume();};
+        poller.start();
+        document.addEventListener('visibilitychange',resume);
+        return()=>{poller.stop();document.removeEventListener('visibilitychange',resume);};
+    },[pollingInterval]);
     async function postWorkspaceAction(action,payload,message) {
         const current=stateRef.current;
         const r=await fetch('/api/workspace',{method:'POST',headers:{'Content-Type':'application/json','x-demo-session':sessionStorage.getItem('hrc-demo-session')||'',...(current?.realAccount?await firebaseWorkspaceHeaders():{})},body:JSON.stringify({role,action,payload,version:current?.version})});
@@ -118,7 +128,7 @@ export default function App({initialEntry='',initialReturnTo='',initialPartner=f
             if(s?.realAccount&&role==='Admin'&&requiresAdminReauthentication(e.message)){
                 pendingAdminAction.current={action,payload,message};setAdminReauthOpen(true);setError('');return null;
             }
-            setError(e.message);await load();return null;
+            setError(e.message);await load(true);return null;
         }
         finally{setBusy(false);}
     }
@@ -133,7 +143,7 @@ export default function App({initialEntry='',initialReturnTo='',initialPartner=f
             if(pending&&requiresAdminReauthentication(e.message)){setError('The server still needs a freshly confirmed admin sign-in. Confirm again or sign out and sign in again.');return null;}
             if(pending){pendingAdminAction.current=null;setAdminReauthOpen(false);setAdminReauthPassword('');}
             setError(e.message||'Sign-in confirmation failed. Try again.');
-            if(pending&&!requiresAdminReauthentication(e.message))await load();
+            if(pending&&!requiresAdminReauthentication(e.message))await load(true);
             return null;
         }finally{setBusy(false);}
     }
