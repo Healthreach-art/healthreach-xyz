@@ -34,6 +34,6 @@ eq(signInDestination({...verified,hasPassword:false},{role:'Patient',fullName:'F
 let state=brandClick(null,100);eq(state.openAdmin,false);state=brandClick(state,400);eq(state.openAdmin,false);state=brandClick(state,650);eq(state.openAdmin,true);
 state=brandClick(state,800);eq(state.openAdmin,false);state=brandClick(state,2400);eq(state.count,1);state=brandClick(state,2500);eq(state.openAdmin,false);
 // Regression: the workspace poll exits on entry routes before it can redirect or erase the signup form.
-const app=readFileSync(new URL('../app/page.jsx',import.meta.url),'utf8');assert(app.includes('async function load(){if(isAuthEntry(window.location.pathname))return true;'));checks++;assert(app.includes('setAuthScreen(authEntryMode(window.location.pathname))'));checks++;assert(!app.includes("setAuthScreen(['/login','/signup']"));checks++;
+const app=readFileSync(new URL('../app/page.jsx',import.meta.url),'utf8');assert(app.includes('async function loadWorkspace(){if(isAuthEntry(window.location.pathname))return true;'));checks++;assert(app.includes('const promise=loadWorkspace().finally('));checks++;assert(app.includes('setAuthScreen(authEntryMode(window.location.pathname))'));checks++;assert(!app.includes("setAuthScreen(['/login','/signup']"));checks++;
 assert(app.includes('dashboardLoginPath(window.location.pathname+window.location.search)'));checks++;
 console.log(`${checks} auth-entry routing, triple-click and role isolation checks passed; no real accounts created.`);
